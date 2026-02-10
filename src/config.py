@@ -20,7 +20,7 @@ class Config:
     # Display settings
     WINDOW_WIDTH: int = GRID_WIDTH * CELL_SIZE
     WINDOW_HEIGHT: int = GRID_HEIGHT * CELL_SIZE
-    FPS: int = 10
+    FPS: int = 30
     
     # Colors (RGB tuples)
     COLOR_BACKGROUND: tuple = (0, 0, 0)

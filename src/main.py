@@ -10,7 +10,7 @@ import pygame
 from config import Config
 from board import Board
 from snake import Snake
-from bot import DefaultBot
+from bot import DefaultBot, AStarBot
 
 
 def draw_cell(screen: pygame.Surface, pos: tuple, color: tuple, config: Config) -> None:
@@ -114,7 +114,7 @@ def run_game(use_bot: bool = True) -> None:
     board = Board(config.GRID_WIDTH, config.GRID_HEIGHT)
     snake = Snake(start_pos=(10, 10), start_direction='RIGHT')
     food_pos = board.place_food(snake.get_occupied_cells())
-    bot = DefaultBot() if use_bot else None
+    bot = AStarBot() if use_bot else None
     
     # Game state
     running = True
