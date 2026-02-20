@@ -166,13 +166,16 @@ class Game:
         This includes the snake's body and implicitly the borders
         (since valid positions are within grid bounds).
 
+        Optimized: Uses cached body_set for O(1) copy operation.
+
         Args:
             include_food: Whether to include the food position as occupied
 
         Returns:
             Set of (x, y) tuples representing occupied positions
         """
-        occupied = set(self._snake.body)
+        # O(n) copy but using the cached set is still faster than list->set conversion
+        occupied = self._snake.body_set.copy()
         if include_food and self._food.position:
             occupied.add(self._food.position)
         return occupied
@@ -183,14 +186,18 @@ class Game:
 
         For pathfinding, the head is not an obstacle since it's the start point.
 
+        Optimized: Uses snake's get_obstacles() for O(1) operation.
+
         Returns:
             Set of (x, y) tuples representing obstacle positions
         """
-        return set(self._snake.get_body_without_head())
+        return self._snake.get_obstacles()
 
     def is_valid_position(self, x: int, y: int) -> bool:
         """
         Check if a position is valid (within grid and not occupied by snake body).
+
+        Optimized: O(1) using body_set lookup.
 
         Args:
             x: X-coordinate to check
@@ -203,8 +210,8 @@ class Game:
         if not (0 <= x < self._config.grid_width and 0 <= y < self._config.grid_height):
             return False
 
-        # Check collision with snake body (excluding head)
-        if (x, y) in self.get_obstacles():
+        # O(1) check using body_set, excluding head
+        if self._snake.is_position_in_body((x, y), exclude_head=True):
             return False
 
         return True
@@ -250,8 +257,8 @@ class Game:
             self._collision_type = "COLLISION_WALL"
             return
 
-        # Check for self-collision
-        if new_head in self._snake.get_body_without_head():
+        # Check for self-collision (O(1) using body_set)
+        if self._snake.is_position_in_body(new_head, exclude_head=True):
             self._state = GameState.GAME_OVER
             self._collision_type = "COLLISION_SELF"
             return

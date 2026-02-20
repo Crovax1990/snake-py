@@ -32,13 +32,18 @@ class AuditLogger:
     Audit logger that writes game results to a JSONL file.
 
     JSONL (JSON Lines) format allows for easy appending and line-by-line parsing.
+
+    Supports buffered writing for improved I/O performance in batch mode.
     """
 
     DEFAULT_LOG_DIR = "logs"
     DEFAULT_LOG_FILE = "audit.jsonl"
 
     def __init__(
-        self, log_dir: Optional[str] = None, log_file: Optional[str] = None
+        self,
+        log_dir: Optional[str] = None,
+        log_file: Optional[str] = None,
+        buffered: bool = False,
     ) -> None:
         """
         Initialize the audit logger.
@@ -46,10 +51,13 @@ class AuditLogger:
         Args:
             log_dir: Directory for log files. Defaults to 'logs/'
             log_file: Log file name. Defaults to 'audit.jsonl'
+            buffered: If True, buffer results in memory and write on flush()
         """
         self._log_dir = Path(log_dir or self.DEFAULT_LOG_DIR)
         self._log_file = log_file or self.DEFAULT_LOG_FILE
         self._log_path = self._log_dir / self._log_file
+        self._buffered = buffered
+        self._buffer: List[GameResult] = []
 
         # Ensure log directory exists
         self._ensure_log_directory()
@@ -101,7 +109,26 @@ class AuditLogger:
             run_id=run_id,
         )
 
-        self._append_to_log(game_result)
+        if self._buffered:
+            self._buffer.append(game_result)
+        else:
+            self._append_to_log(game_result)
+
+    def flush(self) -> None:
+        """
+        Flush buffered results to the log file.
+
+        This method should be called at the end of a batch execution
+        to ensure all buffered results are written to disk.
+        """
+        if not self._buffer:
+            return
+
+        with open(self._log_path, "a", encoding="utf-8") as f:
+            for result in self._buffer:
+                f.write(json.dumps(result.to_dict()) + "\n")
+
+        self._buffer.clear()
 
     def _append_to_log(self, result: GameResult) -> None:
         """Append a game result to the JSONL file."""

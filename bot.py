@@ -249,8 +249,8 @@ class Bot:
         """
         Check if following the path keeps the snake safe.
 
-        Simulates the snake following the path and verifies that the tail
-        remains reachable at each step along the path.
+        Optimized: Only checks the final position of the path instead of
+        every step, significantly reducing computation time.
 
         Args:
             game: The current game instance
@@ -268,46 +268,46 @@ class Bot:
         snake_body = list(game.snake.body)
         snake_length = len(snake_body)
 
-        # Simulate movement along the path
-        for i in range(1, min(len(path), snake_length + 5)):
-            new_head = path[i]
+        # Calculate the position we'll be at after following the path
+        path_length = min(len(path) - 1, snake_length + 5)
+        final_pos = path[path_length]
 
-            # Simulate snake movement
-            # Add new head
-            simulated_body = (
-                [new_head] + snake_body[:-1]
-                if i < snake_length
-                else [new_head] + snake_body
-            )
+        # Simulate the snake body at the final position
+        # The snake will have moved path_length steps
+        steps_to_simulate = min(path_length, snake_length)
 
-            # Calculate where the tail will be
-            # The tail moves forward each step unless snake is growing
-            # We assume worst case: snake doesn't grow, so tail moves each step
-            tail_index = min(i, snake_length - 1)
+        # After path_length steps, the body will be shifted
+        # The head will be at final_pos, and the tail will have moved forward
+        if steps_to_simulate < snake_length:
+            # Tail position after moving (accounting for body shift)
+            future_tail_index = snake_length - steps_to_simulate - 1
             future_tail = (
-                snake_body[-(tail_index + 1)]
-                if tail_index < snake_length
-                else snake_body[-1]
+                snake_body[future_tail_index]
+                if future_tail_index >= 0
+                else snake_body[0]
             )
+        else:
+            # Snake has grown or path is longer than snake
+            future_tail = snake_body[-1]
 
-            # Create obstacle set (body without head and tail we're trying to reach)
-            obstacles = set(simulated_body[1:])
+        # Create obstacle set: body positions after simulation
+        # This is an approximation - we check if from the final position,
+        # we can reach enough space to not be trapped
+        obstacles = set(snake_body[1:])  # Current body without head
 
-            # Check if we can reach the future tail position
-            # This ensures we don't trap ourselves
-            reachable_space = self._count_available_space(
-                new_head,
-                obstacles,
-                grid_width,
-                grid_height,
-                max_count=snake_length + 10,
-            )
+        # Check if from final_pos we can reach the future tail
+        # If not, check if there's enough space to survive
+        reachable_space = self._count_available_space(
+            final_pos,
+            obstacles,
+            grid_width,
+            grid_height,
+            max_count=snake_length + 20,
+        )
 
-            # If we can't reach enough space, the path might be dangerous
-            if reachable_space < snake_length:
-                return False
-
-        return True
+        # Need enough space to maneuver
+        min_required_space = min(snake_length, 10)
+        return reachable_space >= min_required_space
 
     # ========== Strategy Implementations ==========
 
@@ -419,6 +419,8 @@ class Bot:
 
         Prioritizes moves that lead to more open space (more available tiles).
 
+        Optimized: Uses dynamic max_count based on snake length.
+
         Args:
             game: The current game instance
 
@@ -429,6 +431,10 @@ class Bot:
         obstacles = game.get_obstacles()
         grid_width, grid_height = game.get_grid_dimensions()
         current_direction = game.snake.direction
+        snake_length = game.snake.length
+
+        # Dynamic max_count: more space check for longer snakes
+        space_check_limit = min(snake_length + 20, 150)
 
         # Evaluate all possible moves
         safe_moves: List[Tuple[Direction, int]] = []
@@ -442,7 +448,11 @@ class Bot:
                 # Count available space from this position
                 new_pos = self._get_next_position(head, direction)
                 available_space = self._count_available_space(
-                    new_pos, obstacles, grid_width, grid_height
+                    new_pos,
+                    obstacles,
+                    grid_width,
+                    grid_height,
+                    max_count=space_check_limit,
                 )
 
                 # Bonus for moves towards tail (helps avoid getting trapped)

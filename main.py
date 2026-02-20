@@ -1,8 +1,11 @@
-"""Main entry point for the Snake game with AI Bot."""
+"""Main entry point for the Snake game with AI Bot - Optimized with multiprocessing."""
 
+import multiprocessing as mp
+import os
 import sys
 import argparse
-from typing import Optional
+from dataclasses import dataclass
+from typing import Optional, Tuple
 
 import pygame
 
@@ -10,6 +13,22 @@ from game import Game, GameConfig, GameState
 from bot import Bot, BotStrategy
 from snake import Direction
 from audit_logger import AuditLogger, BatchStatistics
+
+
+# Number of physical CPU cores for parallel execution
+NUM_WORKERS = 8
+
+
+@dataclass
+class WorkerConfig:
+    """Configuration passed to worker processes."""
+
+    screen_width: int
+    screen_height: int
+    tile_size: int
+    strategy_name: str
+    max_moves: int
+    run_id: int
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -31,6 +50,13 @@ def parse_arguments() -> argparse.Namespace:
         type=int,
         default=1,
         help="Number of games to run in batch mode (default: 1)",
+    )
+
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=NUM_WORKERS,
+        help=f"Number of parallel workers for batch mode (default: {NUM_WORKERS})",
     )
 
     # Game settings
@@ -89,6 +115,66 @@ def get_strategy_from_string(strategy_name: str) -> BotStrategy:
         "astar": BotStrategy.ASTAR,
     }
     return strategy_map.get(strategy_name, BotStrategy.ASTAR)
+
+
+def worker_run_game(config: WorkerConfig) -> dict:
+    """
+    Worker function to run a single game in headless mode.
+
+    This function is designed to be run in a separate process.
+    It avoids pygame initialization overhead for maximum speed.
+
+    Args:
+        config: Worker configuration
+
+    Returns:
+        Dictionary with game results
+    """
+    # Set environment before any pygame import in the worker
+    os.environ["SDL_VIDEODRIVER"] = "dummy"
+
+    # Import inside worker to avoid pygame initialization in main process
+    from game import Game, GameConfig
+    from bot import Bot
+    from bot import BotStrategy
+
+    # Create game configuration
+    game_config = GameConfig(
+        screen_width=config.screen_width,
+        screen_height=config.screen_height,
+        tile_size=config.tile_size,
+        game_speed=5,  # Not used in headless
+    )
+
+    strategy = get_strategy_from_string(config.strategy_name)
+
+    # Create game and bot
+    game = Game(game_config, headless=True)
+    bot = Bot(strategy)
+
+    # Minimal pygame initialization for headless
+    pygame.init()
+    pygame.display.set_mode((1, 1))
+
+    # Run game loop
+    while game.is_running and game.moves < config.max_moves:
+        direction = bot.get_next_move(game)
+        game.change_snake_direction(direction)
+        game.update()
+
+    pygame.quit()
+
+    # Compile results
+    return {
+        "strategy": strategy.name,
+        "moves": game.moves,
+        "score": game.score,
+        "max_tiles": game_config.max_score,
+        "avg_time_per_move": bot.average_move_time,
+        "result": game.collision_type if game.collision_type else "UNKNOWN",
+        "grid_size": f"{game_config.grid_width}x{game_config.grid_height}",
+        "run_id": config.run_id,
+    }
 
 
 def run_single_game(
@@ -205,14 +291,104 @@ def run_single_game(
     return result
 
 
-def run_batch_games(
+def run_batch_games_parallel(
+    config: GameConfig,
+    strategy: BotStrategy,
+    num_runs: int,
+    num_workers: int,
+    audit_logger: Optional[AuditLogger] = None,
+) -> BatchStatistics:
+    """
+    Run multiple games in parallel using multiprocessing.
+
+    Args:
+        config: Game configuration
+        strategy: Bot strategy to use
+        num_runs: Number of games to run
+        num_workers: Number of parallel workers
+        audit_logger: Optional audit logger for recording results
+
+    Returns:
+        BatchStatistics object with aggregated results
+    """
+    batch_stats = BatchStatistics()
+
+    print(f"\n{'=' * 50}")
+    print(f"  PARALLEL BATCH EXECUTION: {num_runs} runs")
+    print(f"  Strategy: {strategy.name}")
+    print(f"  Grid: {config.grid_width}x{config.grid_height}")
+    print(f"  Workers: {num_workers}")
+    print(f"{'=' * 50}\n")
+
+    # Create worker configurations
+    worker_configs = [
+        WorkerConfig(
+            screen_width=config.screen_width,
+            screen_height=config.screen_height,
+            tile_size=config.tile_size,
+            strategy_name=strategy.name,
+            max_moves=10000,
+            run_id=i,
+        )
+        for i in range(num_runs)
+    ]
+
+    # Run games in parallel
+    completed = 0
+
+    with mp.Pool(processes=num_workers) as pool:
+        # Use imap_unordered for faster results as they complete
+        for result in pool.imap_unordered(worker_run_game, worker_configs):
+            completed += 1
+
+            # Add to batch statistics
+            batch_stats.add_result(
+                strategy=result["strategy"],
+                moves=result["moves"],
+                score=result["score"],
+                max_tiles=result["max_tiles"],
+                avg_time_per_move=result["avg_time_per_move"],
+                result=result["result"],
+                grid_size=result["grid_size"],
+            )
+
+            # Log to audit file
+            if audit_logger:
+                audit_logger.log_result(
+                    strategy=result["strategy"],
+                    moves=result["moves"],
+                    score=result["score"],
+                    max_tiles=result["max_tiles"],
+                    avg_time_per_move=result["avg_time_per_move"],
+                    result=result["result"],
+                    grid_width=config.grid_width,
+                    grid_height=config.grid_height,
+                    run_id=result["run_id"],
+                )
+
+            # Update progress bar
+            progress = completed / num_runs * 100
+            bar_length = 30
+            filled = int(bar_length * completed / num_runs)
+            bar = "#" * filled + "-" * (bar_length - filled)
+            print(
+                f"\r  Progress: [{bar}] {progress:.1f}% ({completed}/{num_runs}) - Latest Score: {result['score']}",
+                end="",
+            )
+
+    print()  # New line after progress bar
+
+    return batch_stats
+
+
+def run_batch_games_sequential(
     config: GameConfig,
     strategy: BotStrategy,
     num_runs: int,
     audit_logger: Optional[AuditLogger] = None,
 ) -> BatchStatistics:
     """
-    Run multiple games in batch mode.
+    Run multiple games sequentially (fallback for single run or debugging).
 
     Args:
         config: Game configuration
@@ -271,6 +447,9 @@ def run_batch_games(
 
 def main() -> int:
     """Main function to run the Snake game."""
+    # Fix multiprocessing on Windows
+    mp.freeze_support()
+
     args = parse_arguments()
 
     # Handle --astar shortcut
@@ -297,20 +476,30 @@ def main() -> int:
     # Get strategy
     strategy = get_strategy_from_string(strategy_name)
 
-    # Initialize audit logger
-    audit_logger = AuditLogger()
-
-    # Determine execution mode
+    # Initialize audit logger with buffered writing for batch mode
     is_batch_mode = args.runs > 1 or args.headless
+    audit_logger = AuditLogger(buffered=is_batch_mode)
 
     if is_batch_mode:
-        # Batch/headless mode
-        batch_stats = run_batch_games(
-            config=config,
-            strategy=strategy,
-            num_runs=args.runs,
-            audit_logger=audit_logger,
-        )
+        # Use parallel execution for multiple runs, sequential for single run
+        if args.runs > 1:
+            batch_stats = run_batch_games_parallel(
+                config=config,
+                strategy=strategy,
+                num_runs=args.runs,
+                num_workers=args.workers,
+                audit_logger=audit_logger,
+            )
+        else:
+            batch_stats = run_batch_games_sequential(
+                config=config,
+                strategy=strategy,
+                num_runs=args.runs,
+                audit_logger=audit_logger,
+            )
+
+        # Flush audit log buffer
+        audit_logger.flush()
 
         # Print summary
         batch_stats.print_summary()
@@ -352,6 +541,7 @@ def main() -> int:
             grid_width=config.grid_width,
             grid_height=config.grid_height,
         )
+        audit_logger.flush()
 
         # Print final stats
         print(f"\n{'=' * 30}")
