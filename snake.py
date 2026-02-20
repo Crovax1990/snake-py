@@ -173,6 +173,45 @@ class Snake:
             return False
         return pos in self._body_set
 
+    def would_collide(self, next_pos: Tuple[int, int]) -> bool:
+        """
+        Check if moving to next_pos would cause a self-collision.
+
+        This method checks collision BEFORE the move happens, using the
+        current body state. It correctly handles the tail-moving case.
+
+        Args:
+            next_pos: The position the head would move to
+
+        Returns:
+            True if collision would occur, False otherwise
+        """
+        # If snake will grow this move, tail stays in place
+        # If snake won't grow, tail will move (freeing that position)
+        tail_will_move = not self._grow_pending
+
+        # If moving to where tail currently is, and tail will move, no collision
+        if tail_will_move and next_pos == self.tail:
+            return False
+
+        # Check if next_pos is in any body segment (excluding tail if it will move)
+        if tail_will_move:
+            # Exclude tail from collision check
+            return next_pos in self._body_set and next_pos != self.tail
+        else:
+            # Tail stays, check against full body
+            return next_pos in self._body_set
+
+    def get_next_head_position(self) -> Tuple[int, int]:
+        """
+        Calculate where the head will be after the next move.
+
+        Returns:
+            The position the head will move to
+        """
+        dx, dy = self._direction.value
+        return (self.head[0] + dx, self.head[1] + dy)
+
     def reset(
         self, start_x: int = 5, start_y: int = 5, initial_length: int = 3
     ) -> None:

@@ -240,28 +240,35 @@ class Game:
 
         Moves the snake, checks for collisions, handles food consumption,
         and updates game state accordingly.
+
+        Collision detection happens BEFORE the move to correctly handle
+        the case where the head moves to where the tail was (which is not
+        a collision since the tail moves away).
         """
         if not self.is_running:
             return
 
-        # Move the snake
-        new_head = self._snake.move()
+        # Calculate next head position BEFORE moving
+        next_head = self._snake.get_next_head_position()
         self._moves += 1
 
-        # Check for wall collision
+        # Check for wall collision BEFORE moving
         if not (
-            0 <= new_head[0] < self._config.grid_width
-            and 0 <= new_head[1] < self._config.grid_height
+            0 <= next_head[0] < self._config.grid_width
+            and 0 <= next_head[1] < self._config.grid_height
         ):
             self._state = GameState.GAME_OVER
             self._collision_type = "COLLISION_WALL"
             return
 
-        # Check for self-collision (O(1) using body_set)
-        if self._snake.is_position_in_body(new_head, exclude_head=True):
+        # Check for self-collision BEFORE moving
+        if self._snake.would_collide(next_head):
             self._state = GameState.GAME_OVER
             self._collision_type = "COLLISION_SELF"
             return
+
+        # Now move the snake (collision checks passed)
+        new_head = self._snake.move()
 
         # Check for food consumption
         if new_head == self._food.position:
