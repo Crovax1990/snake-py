@@ -1,37 +1,16 @@
-# Snake Game - Python + Pygame
+# Snake AI - Bot Edition
 
-Classic Snake game with modular AI bot system built using Python and Pygame.
+A Python Snake game with AI bot capabilities using `pygame-ce`. Watch the bot play Snake using various pathfinding strategies!
 
 ## Features
 
-- **20×20 Grid Gameplay**: Classic grid-based snake movement
-- **Collision Detection**: Wall and self-collision detection
-- **Modular Bot AI**: Extensible bot interface (DefaultBot included)
-- **Win Condition**: Fill entire board with snake
-- **Dual Control Modes**: Bot-controlled and manual keyboard controls
-- **Comprehensive Tests**: Full pytest test suite
+- **Multiple Bot Strategies**: GREEDY, BFS, SAFE_BFS, and A* with safe path verification
+- **Headless Mode**: Run batch tests without display for benchmarking
+- **Audit Logging**: All game results are logged to `logs/audit.jsonl` in JSONL format
+- **Performance Metrics**: Track average time per move, scores, and win rates
+- **Configurable**: Customize grid size, game speed, and strategy via command line
 
 ## Installation
-
-### 1. Create Virtual Environment
-
-```bash
-python -m venv venv
-```
-
-### 2. Activate Virtual Environment
-
-**Windows:**
-```bash
-venv\Scripts\activate
-```
-
-**Linux/Mac:**
-```bash
-source venv/bin/activate
-```
-
-### 3. Install Dependencies
 
 ```bash
 pip install -r requirements.txt
@@ -39,230 +18,125 @@ pip install -r requirements.txt
 
 ## Usage
 
-### Run with Bot (Default)
+### Interactive Mode
 
 ```bash
-python src/main.py
+# Run with A* strategy (default)
+python main.py
+
+# Run with specific strategy
+python main.py --strategy bfs
+
+# Manual control mode
+python main.py --manual
+
+# Custom grid size and speed
+python main.py --width 600 --height 400 --speed 10
 ```
 
-The bot will automatically play the game using a greedy pathfinding strategy.
+### Headless / Batch Mode
 
-### Run Manual Mode
-
-Edit `src/main.py` and change the last line:
-
-```python
-# Change this line
-run_game(use_bot=True)
-
-# To this
-run_game(use_bot=False)
-```
-
-Then run:
 ```bash
-python src/main.py
+# Run 100 games in headless mode
+python main.py --headless --runs 100
+
+# Benchmark different strategies
+python main.py --headless --runs 50 --strategy astar
+python main.py --headless --runs 50 --strategy safe_bfs
 ```
 
-### Controls (Manual Mode)
+### Command Line Arguments
 
-- **Arrow Keys**: Change snake direction (↑ ↓ ← →)
-- **P**: Pause/Resume game
-- **ESC**: Quit game
+| Argument | Description | Default |
+|----------|-------------|---------|
+| `--headless` | Run without display (for batch testing) | False |
+| `--runs N` | Number of games to run | 1 |
+| `--strategy S` | Bot strategy: greedy, bfs, safe_bfs, astar | astar |
+| `--astar` | Shortcut for --strategy astar | - |
+| `--speed N` | Game speed (tiles/second) | 5 |
+| `--width N` | Screen width in pixels | 800 |
+| `--height N` | Screen height in pixels | 600 |
+| `--tile-size N` | Tile size in pixels | 20 |
+| `--manual`, `-m` | Enable manual control | False |
+
+### Interactive Controls
+
+| Key | Action |
+|-----|--------|
+| Arrow Keys | Move snake (manual mode) |
+| SPACE | Pause/Resume |
+| R | Restart game |
+| G | Switch to GREEDY strategy |
+| B | Switch to BFS strategy |
+| N | Switch to SAFE_BFS strategy |
+| A | Switch to ASTAR strategy |
+| ESC | Quit |
+
+## Bot Strategies
+
+### GREEDY
+Simple strategy that moves directly towards the food. Fast but often causes collisions.
+
+### BFS (Breadth-First Search)
+Finds the shortest path to food while avoiding the snake's body. Better than GREEDY but can still get trapped.
+
+### SAFE_BFS
+BFS with survival fallback. When no path to food exists, moves to maximize available space. Good balance of speed and intelligence.
+
+### A* with Safe Path Check
+Uses A* algorithm with Manhattan distance heuristic. Verifies that paths don't trap the snake by checking if the tail remains reachable.
+
+**Performance Comparison** (on 20x15 grid, 5 runs each):
+
+| Strategy | Avg Score | Max Score | Avg Time/Move |
+|----------|-----------|-----------|---------------|
+| SAFE_BFS | 58.8 | 73 | 0.245 ms |
+| ASTAR | 63.0 | 71 | 1.200 ms |
+
+## Audit Logging
+
+All game results are logged to `logs/audit.jsonl` in JSONL format:
+
+```json
+{
+  "timestamp": "2026-02-20T17:40:50.628137+00:00",
+  "strategy": "ASTAR",
+  "moves": 1102,
+  "score": 71,
+  "max_tiles": 300,
+  "avg_time_per_move": 0.00123324600674703,
+  "result": "COLLISION_WALL",
+  "grid_size": "20x15",
+  "run_id": 2
+}
+```
+
+### Result Types
+- `WIN` - Snake filled the entire grid
+- `COLLISION_WALL` - Snake hit the wall
+- `COLLISION_SELF` - Snake hit its own body
+- `UNKNOWN` - Game ended for unknown reason
 
 ## Project Structure
 
 ```
 snake-py/
-├── src/
-│   ├── __init__.py
-│   ├── main.py          # Game loop and rendering
-│   ├── config.py        # Game constants
-│   ├── board.py         # Grid and collision logic
-│   ├── snake.py         # Snake state and movement
-│   ├── bot.py           # AI interface and implementations
-│   └── utils.py         # Helper functions
-├── tests/
-│   ├── __init__.py
-│   ├── test_board.py    # Board tests
-│   ├── test_snake.py    # Snake tests
-│   ├── test_bot.py      # Bot tests
-│   └── test_utils.py    # Utility tests
-├── requirements.txt
-├── .gitignore
-└── README.md
-```
-
-## Running Tests
-
-Run the full test suite:
-
-```bash
-pytest tests/ -v
-```
-
-Run specific test file:
-
-```bash
-pytest tests/test_snake.py -v
-```
-
-Run with coverage:
-
-```bash
-pytest tests/ -v --cov=src --cov-report=html
-```
-
-## Extending the Bot
-
-Create custom bots by inheriting from the `Bot` base class:
-
-```python
-from src.bot import Bot
-from src.utils import manhattan_distance
-
-class MyAdvancedBot(Bot):
-    def next_move(self, snake, board, food_pos):
-        """Implement your custom strategy here."""
-        # Your algorithm here
-        return 'UP'  # or 'DOWN', 'LEFT', 'RIGHT'
-```
-
-Update `src/main.py` to use your bot:
-
-```python
-from src.my_bot import MyAdvancedBot
-
-# In run_game():
-bot = MyAdvancedBot() if use_bot else None
-```
-
-## Game Configuration
-
-Modify `src/config.py` to customize:
-
-- **Grid Size**: Change `GRID_WIDTH` and `GRID_HEIGHT`
-- **Cell Size**: Adjust `CELL_SIZE` (pixels per cell)
-- **Game Speed**: Modify `FPS` (frames per second)
-- **Colors**: Update `COLOR_*` RGB tuples
-
-Example - Make game faster:
-```python
-FPS: int = 15  # Default is 10
-```
-
-## Module Overview
-
-| Module | Description |
-|--------|-------------|
-| `main.py` | Game initialization, main loop, rendering, event handling |
-| `config.py` | Configuration dataclass with all game constants |
-| `board.py` | Grid management, food placement, collision detection |
-| `snake.py` | Snake state using `collections.deque`, movement logic |
-| `bot.py` | Bot interface (ABC) and DefaultBot greedy algorithm |
-| `utils.py` | Helper functions for pathfinding and direction handling |
-
-## Algorithm Details
-
-### DefaultBot Strategy
-
-The included `DefaultBot` uses a greedy best-first approach:
-
-1. Get all safe moves (no wall/self collision)
-2. Calculate Manhattan distance to food for each move
-3. Choose move that minimizes distance to food
-4. Fallback to any safe move if no progress possible
-
-**Limitations**: May trap itself in corners or create unreachable regions.
-
-### Future Bot Ideas
-
-- **A\* Bot**: Optimal pathfinding with collision avoidance
-- **Hamiltonian Cycle Bot**: Guaranteed win by following fixed path
-- **Hybrid Bot**: A\* with Hamiltonian fallback for safety
-
-## Development
-
-### Code Style
-
-Format code with Black:
-```bash
-pip install black
-black src/ tests/
-```
-
-### Linting
-
-Run pylint:
-```bash
-pip install pylint
-pylint src/
-```
-
-### Type Checking
-
-Run mypy:
-```bash
-pip install mypy
-mypy src/
+├── main.py           # Entry point with CLI
+├── game.py           # Game logic and rendering
+├── snake.py          # Snake entity
+├── food.py           # Food entity
+├── bot.py            # AI bot with pathfinding strategies
+├── audit_logger.py   # Audit logging system
+├── requirements.txt  # Dependencies
+└── logs/
+    └── audit.jsonl   # Game results log
 ```
 
 ## Requirements
 
-- **Python**: 3.8 or higher (3.11+ recommended)
-- **Pygame**: 2.5.2
-- **Pytest**: 7.4.3
+- Python 3.10+
+- pygame-ce >= 2.2.0
 
 ## License
 
-MIT License - Free to use, modify, and distribute.
-
-## Troubleshooting
-
-### "ModuleNotFoundError: No module named 'pygame'"
-
-Make sure you've activated the virtual environment and installed dependencies:
-```bash
-venv\Scripts\activate
-pip install -r requirements.txt
-```
-
-### Game Too Fast/Slow
-
-Adjust `FPS` in `src/config.py`:
-- Lower value = slower game
-- Higher value = faster game
-- Default: 10 FPS
-
-### Tests Failing
-
-Ensure you're in the project root directory and have installed test dependencies:
-```bash
-cd snake-py
-pip install pytest
-pytest tests/ -v
-```
-
-## Contributing
-
-Contributions welcome! Please:
-
-1. Fork the repository
-2. Create a feature branch
-3. Add tests for new features
-4. Ensure all tests pass
-5. Submit pull request with description
-
-## Credits
-
-- Built with [Pygame](https://www.pygame.org/)
-- Inspired by classic Snake (Nokia, 1997)
-- Testing with [Pytest](https://pytest.org/)
-
-## Contact
-
-For issues or questions, please create an issue in the repository.
-
----
-
-**Enjoy playing Snake! 🐍**
+MIT License
