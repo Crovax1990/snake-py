@@ -18,6 +18,7 @@ class BotStrategy(Enum):
     BFS = auto()  # BFS pathfinding with obstacle avoidance
     SAFE_BFS = auto()  # BFS with fallback to safe moves
     ASTAR = auto()  # A* pathfinding with safe path check
+    HAMILTONIAN = auto()  # Hamiltonian cycle with shortcuts
 
 
 @dataclass(order=True)

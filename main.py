@@ -13,6 +13,7 @@ from game import Game, GameConfig, GameState
 from bot import Bot, BotStrategy
 from snake import Direction
 from audit_logger import AuditLogger, BatchStatistics
+from hamiltonian_bot import HamiltonianBot
 
 
 # Number of physical CPU cores for parallel execution
@@ -87,13 +88,19 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument(
         "--strategy",
         type=str,
-        choices=["greedy", "bfs", "safe_bfs", "astar"],
+        choices=["greedy", "bfs", "safe_bfs", "astar", "hamiltonian"],
         default="astar",
-        help="Bot strategy: greedy, bfs, safe_bfs, or astar (default: astar)",
+        help="Bot strategy: greedy, bfs, safe_bfs, astar, or hamiltonian (default: astar)",
     )
 
     parser.add_argument(
         "--astar", action="store_true", help="Shortcut for --strategy astar"
+    )
+
+    parser.add_argument(
+        "--hamiltonian",
+        action="store_true",
+        help="Shortcut for --strategy hamiltonian (Hamiltonian cycle with shortcuts)",
     )
 
     parser.add_argument(
@@ -113,8 +120,30 @@ def get_strategy_from_string(strategy_name: str) -> BotStrategy:
         "bfs": BotStrategy.BFS,
         "safe_bfs": BotStrategy.SAFE_BFS,
         "astar": BotStrategy.ASTAR,
+        "hamiltonian": BotStrategy.HAMILTONIAN,
     }
     return strategy_map.get(strategy_name, BotStrategy.ASTAR)
+
+
+def create_bot(strategy: BotStrategy, grid_width: int, grid_height: int):
+    """
+    Create a bot instance based on the strategy.
+
+    For Hamiltonian strategy, creates a HamiltonianBot.
+    For other strategies, creates a regular Bot.
+
+    Args:
+        strategy: The bot strategy to use
+        grid_width: Grid width in cells
+        grid_height: Grid height in cells
+
+    Returns:
+        Bot or HamiltonianBot instance
+    """
+    if strategy == BotStrategy.HAMILTONIAN:
+        return HamiltonianBot(grid_width, grid_height, enable_shortcuts=True)
+    else:
+        return Bot(strategy)
 
 
 def worker_run_game(config: WorkerConfig) -> dict:
@@ -135,8 +164,8 @@ def worker_run_game(config: WorkerConfig) -> dict:
 
     # Import inside worker to avoid pygame initialization in main process
     from game import Game, GameConfig
-    from bot import Bot
-    from bot import BotStrategy
+    from bot import Bot, BotStrategy
+    from hamiltonian_bot import HamiltonianBot
 
     # Create game configuration
     game_config = GameConfig(
@@ -150,7 +179,14 @@ def worker_run_game(config: WorkerConfig) -> dict:
 
     # Create game and bot
     game = Game(game_config, headless=True)
-    bot = Bot(strategy)
+
+    # Use create_bot equivalent for Hamiltonian support
+    if strategy == BotStrategy.HAMILTONIAN:
+        bot = HamiltonianBot(
+            game_config.grid_width, game_config.grid_height, enable_shortcuts=True
+        )
+    else:
+        bot = Bot(strategy)
 
     # Minimal pygame initialization for headless
     pygame.init()
@@ -199,7 +235,7 @@ def run_single_game(
     """
     # Create game and bot
     game = Game(config, headless=headless)
-    bot = Bot(strategy)
+    bot = create_bot(strategy, config.grid_width, config.grid_height)
 
     # Initialize display
     screen = game.init_display()
@@ -228,16 +264,17 @@ def run_single_game(
                         game.reset()
                         bot.reset_metrics()
 
-                    elif event.key == pygame.K_g:
+                    # Strategy switching (only for standard Bot, not HamiltonianBot)
+                    elif event.key == pygame.K_g and isinstance(bot, Bot):
                         bot.strategy = BotStrategy.GREEDY
 
-                    elif event.key == pygame.K_b:
+                    elif event.key == pygame.K_b and isinstance(bot, Bot):
                         bot.strategy = BotStrategy.BFS
 
-                    elif event.key == pygame.K_n:
+                    elif event.key == pygame.K_n and isinstance(bot, Bot):
                         bot.strategy = BotStrategy.SAFE_BFS
 
-                    elif event.key == pygame.K_a:
+                    elif event.key == pygame.K_a and isinstance(bot, Bot):
                         bot.strategy = BotStrategy.ASTAR
 
                     # Manual control
@@ -452,8 +489,13 @@ def main() -> int:
 
     args = parse_arguments()
 
-    # Handle --astar shortcut
-    strategy_name = "astar" if args.astar else args.strategy
+    # Handle --astar and --hamiltonian shortcuts
+    if args.astar:
+        strategy_name = "astar"
+    elif args.hamiltonian:
+        strategy_name = "hamiltonian"
+    else:
+        strategy_name = args.strategy
 
     # Create game configuration
     config = GameConfig(
