@@ -122,7 +122,7 @@ def get_strategy_from_string(strategy_name: str) -> BotStrategy:
         "astar": BotStrategy.ASTAR,
         "hamiltonian": BotStrategy.HAMILTONIAN,
     }
-    return strategy_map.get(strategy_name, BotStrategy.ASTAR)
+    return strategy_map.get(strategy_name.lower(), BotStrategy.ASTAR)
 
 
 def create_bot(strategy: BotStrategy, grid_width: int, grid_height: int):
@@ -357,6 +357,11 @@ def run_batch_games_parallel(
     print(f"  Workers: {num_workers}")
     print(f"{'=' * 50}\n")
 
+    # Calculate max moves based on grid size
+    # Hamiltonian strategy needs much more moves (cycle can be very long)
+    # Use formula: grid_cells * 300 as a safe upper bound for larger grids
+    max_moves = config.grid_width * config.grid_height * 300
+
     # Create worker configurations
     worker_configs = [
         WorkerConfig(
@@ -364,7 +369,7 @@ def run_batch_games_parallel(
             screen_height=config.screen_height,
             tile_size=config.tile_size,
             strategy_name=strategy.name,
-            max_moves=10000,
+            max_moves=max_moves,
             run_id=i,
         )
         for i in range(num_runs)
