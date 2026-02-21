@@ -366,13 +366,13 @@ def run_batch_games_parallel(
                     run_id=result["run_id"],
                 )
 
-            # Update progress bar
+            # Update progress bar with average score
             progress = completed / num_runs * 100
             bar_length = 30
             filled = int(bar_length * completed / num_runs)
             bar = "#" * filled + "-" * (bar_length - filled)
             print(
-                f"\r  Progress: [{bar}] {progress:.1f}% ({completed}/{num_runs}) - Latest Score: {result['score']}",
+                f"\r  Progress: [{bar}] {progress:.1f}% ({completed}/{num_runs}) - Avg Score: {batch_stats.average_score:.1f}",
                 end="",
             )
 
@@ -430,13 +430,13 @@ def run_batch_games_sequential(
                 run_id=run_id,
             )
 
-        # Progress indicator
+        # Progress indicator with average score
         progress = (run_id + 1) / num_runs * 100
         bar_length = 30
         filled = int(bar_length * (run_id + 1) / num_runs)
         bar = "#" * filled + "-" * (bar_length - filled)
         print(
-            f"\r  Progress: [{bar}] {progress:.1f}% ({run_id + 1}/{num_runs}) - Score: {result['score']}",
+            f"\r  Progress: [{bar}] {progress:.1f}% ({run_id + 1}/{num_runs}) - Avg Score: {batch_stats.average_score:.1f}",
             end="",
         )
 

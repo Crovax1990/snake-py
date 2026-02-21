@@ -264,6 +264,21 @@ class BatchStatistics:
             return 0.0
         return (self.wins / self.total_games) * 100
 
+    @property
+    def average_score(self) -> float:
+        """Return the average score of completed games."""
+        if not self._results:
+            return 0.0
+        scores = [r["score"] for r in self._results]
+        return sum(scores) / len(scores)
+
+    @property
+    def max_score(self) -> int:
+        """Return the maximum score in the batch."""
+        if not self._results:
+            return 0
+        return max(r["score"] for r in self._results)
+
     def get_summary(self) -> str:
         """
         Generate a summary string of the batch statistics.
