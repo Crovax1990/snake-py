@@ -1,3 +1,0 @@
-# Snake Game with AI Bot - Dependencies
-# Pygame Community Edition (pygame_ce) - preferred
-pygame-ce>=2.2.0

@@ -1,0 +1,754 @@
+<!DOCTYPE html>
+<html lang="it">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Snake AI - Flood Fill Intelligence v4 (Hamiltonian Tail Chase)</title>
+    <style>
+        body {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            margin: 0;
+            background-color: #1a1a1a;
+            color: white;
+            font-family: 'Segoe UI', Arial, sans-serif;
+            overflow: hidden;
+        }
+
+        h1 {
+            margin: 10px 0;
+            font-size: 24px;
+        }
+
+        #game-container {
+            border: 5px solid #4CAF50;
+            box-shadow: 0 0 30px rgba(0, 0, 0, 0.8);
+            position: relative;
+        }
+
+        canvas {
+            display: block;
+            background-color: #000;
+        }
+
+        #score {
+            font-size: 28px;
+            margin-top: 15px;
+            font-weight: bold;
+        }
+
+        .instructions {
+            margin-top: 10px;
+            color: #aaa;
+            text-align: center;
+            font-size: 12px;
+        }
+
+        .game-over-msg {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0, 0, 0, 0.95);
+            padding: 20px;
+            border: 2px solid white;
+            text-align: center;
+            display: none;
+            min-width: 300px;
+            z-index: 10;
+        }
+
+        #bot-status {
+            margin-top: 10px;
+            font-weight: bold;
+        }
+
+        .controls {
+            margin: 15px 0;
+            display: flex;
+            align-items: center;
+            gap: 15px;
+        }
+
+        button {
+            padding: 10px 20px;
+            font-size: 20px;
+            font-weight: bold;
+            cursor: pointer;
+            border: none;
+            border-radius: 5px;
+            transition: background 0.2s;
+        }
+
+        .btn-plus {
+            background-color: #4CAF50;
+            color: white;
+        }
+
+        .btn-minus {
+            background-color: #f44336;
+            color: white;
+        }
+
+        button:hover {
+            opacity: 0.8;
+        }
+
+        #speed-tooltip {
+            font-size: 18px;
+            background: #333;
+            padding: 5px 15px;
+            border-radius: 20px;
+            border: 1px solid #555;
+        }
+        
+        #debug-stats {
+            position: fixed;
+            bottom: 10px;
+            left: 10px;
+            background: rgba(0,0,0,0.7);
+            padding: 5px 10px;
+            font-size: 11px;
+            font-family: monospace;
+            color: #0f0;
+            border-radius: 5px;
+            pointer-events: none;
+        }
+    </style>
+</head>
+
+<body>
+
+    <h1>Snake AI - Tail Chase v4 (Hamiltonian)</h1>
+
+    <div class="controls">
+        <button class="btn-minus" onclick="changeSpeed(-1)">-</button>
+        <div id="speed-tooltip">Velocità: 1x</div>
+        <button class="btn-plus" onclick="changeSpeed(1)">+</button>
+    </div>
+
+    <div id="game-container">
+        <canvas id="snakeGame"></canvas>
+        <div id="gameOver" class="game-over-msg">
+            <h2 style="color: #ff4444;">GAME OVER</h2>
+            <p id="deathReason">Motivo sconosciuto</p>
+            <div id="deathAnalysis"></div>
+            <p style="margin-top: 15px;">Premi ESC per ricominciare</p>
+        </div>
+    </div>
+
+    <div id="score">Punteggio: 0</div>
+    <div id="bot-status">Bot: DISATTIVATO (Premi 'B' per attivare)</div>
+    <div id="debug-stats"></div>
+    <div class="instructions">
+        Frecce per muovere | ESC per riavviare | B per attivare/disattivare Bot
+    </div>
+
+    <script>
+        const canvas = document.getElementById("snakeGame");
+        const ctx = canvas.getContext("2d");
+        const scoreElement = document.getElementById("score");
+        const gameOverScreen = document.getElementById("gameOver");
+        const deathReasonTxt = document.getElementById("deathReason");
+        const deathAnalysis = document.getElementById("deathAnalysis");
+        const botStatus = document.getElementById("bot-status");
+        const speedTooltip = document.getElementById("speed-tooltip");
+        const debugStats = document.getElementById("debug-stats");
+
+        const gridSize = 30;
+        const cellSize = 20;
+        const totalCells = gridSize * gridSize;
+
+        canvas.width = gridSize * cellSize;
+        canvas.height = gridSize * cellSize;
+
+        let score, snake, food, dx, dy, nextDx, nextDy, gameActive;
+        let botEnabled = false;
+        
+        // STORICO MOSSE (ultime 100)
+        let moveHistory = [];
+        
+        // Statistiche bot
+        let botStats = {
+            emergencyMoves: 0,
+            safeMovesToFood: 0,
+            trappedMoves: 0,
+            lastStrategyChange: null,
+            consecutiveEmergency: 0,
+            tailFollowMoves: 0
+        };
+
+        let speedMultiplier = 1;
+        let baseDelay = 60;
+        let currentDelay = 60;
+        
+        let frameCount = 0;
+
+        // Dizionario per rilevare loop (stato -> conteggio)
+        let stateHistory = new Map();
+
+        // Log ottimizzato
+        function logImportant(event, data = null) {
+            const timestamp = new Date().toLocaleTimeString();
+            const prefix = `[${timestamp}]`;
+            
+            switch(event) {
+                case 'STRATEGY_CHANGE':
+                    console.log(`${prefix} 🎯 ${data}`);
+                    break;
+                case 'EMERGENCY':
+                    console.log(`${prefix} ⚠️ EMERGENZA: ${data}`);
+                    break;
+                case 'TRAP':
+                    console.log(`${prefix} 🔒 TRAPPOLA EVITATA: ${data}`);
+                    break;
+                case 'FOOD_PATH':
+                    console.log(`${prefix} 🍎 ${data}`);
+                    break;
+                case 'TAIL_FOLLOW':
+                    console.log(`${prefix} 🐍 Modalità inseguimento coda attivata`);
+                    break;
+                case 'STATS':
+                    console.log(`${prefix} 📊 ${data}`);
+                    break;
+                case 'DEATH':
+                    console.log(`${prefix} 💀 ${data}`);
+                    break;
+                default:
+                    if(data) console.log(`${prefix} ${event}: ${data}`);
+                    else console.log(`${prefix} ${event}`);
+            }
+        }
+
+        function updateDebugStats() {
+            if (!gameActive) return;
+            const head = snake[0];
+            const mode = botEnabled ? (botStats.consecutiveEmergency > 100 ? "TAIL" : (botStats.lastStrategyChange === 'emergency' ? "EMERG" : "FOOD")) : "OFF";
+            debugStats.innerHTML = `🐍 ${snake.length} | 🍎 (${food.x},${food.y}) | 🧠 ${mode} | 🚨 ${botStats.emergencyMoves} | 🧩 ${botStats.tailFollowMoves}`;
+        }
+
+        function recordMove() {
+            const head = snake[0];
+            moveHistory.push({
+                frame: frameCount++,
+                score: score,
+                headPos: { x: head.x, y: head.y },
+                direction: { dx, dy },
+                snakeLength: snake.length,
+                foodPos: { x: food.x, y: food.y },
+                isEmergency: botEnabled && botStats.lastStrategyChange === 'emergency'
+            });
+            
+            while (moveHistory.length > 100) {
+                moveHistory.shift();
+            }
+        }
+
+        // Rilevamento loop: salva stato corrente
+        function recordState() {
+            if (!botEnabled) return;
+            const head = snake[0];
+            const stateKey = `${head.x},${head.y},${dx},${dy},${food.x},${food.y}`;
+            const count = (stateHistory.get(stateKey) || 0) + 1;
+            stateHistory.set(stateKey, count);
+            if (count > 20) {
+                logImportant('EMERGENCY', `Loop rilevato! Forzo cambio strategia.`);
+                botStats.consecutiveEmergency = 200; // forza tail chase
+                stateHistory.clear();
+            }
+            // Mantieni solo ultimi 500 stati
+            if (stateHistory.size > 500) {
+                const firstKey = stateHistory.keys().next().value;
+                stateHistory.delete(firstKey);
+            }
+        }
+
+        function initGame() {
+            logImportant('GAME_START', 'Inizializzazione nuova partita');
+            score = 0;
+            scoreElement.innerHTML = "Punteggio: " + score;
+            snake = [
+                { x: 15, y: 15 },
+                { x: 14, y: 15 },
+                { x: 13, y: 15 }
+            ];
+            dx = 1; dy = 0;
+            nextDx = 1; nextDy = 0;
+            gameActive = true;
+            frameCount = 0;
+            moveHistory = [];
+            botStats = {
+                emergencyMoves: 0,
+                safeMovesToFood: 0,
+                trappedMoves: 0,
+                lastStrategyChange: null,
+                consecutiveEmergency: 0,
+                tailFollowMoves: 0
+            };
+            stateHistory.clear();
+            gameOverScreen.style.display = "none";
+            createFood();
+            updateDebugStats();
+        }
+
+        function createFood() {
+            let attempts = 0;
+            do {
+                food = {
+                    x: Math.floor(Math.random() * gridSize),
+                    y: Math.floor(Math.random() * gridSize)
+                };
+                attempts++;
+                if (attempts > 1000) {
+                    for (let y = 0; y < gridSize; y++) {
+                        for (let x = 0; x < gridSize; x++) {
+                            if (!snake.some(part => part.x === x && part.y === y)) {
+                                food = { x, y };
+                                break;
+                            }
+                        }
+                    }
+                    break;
+                }
+            } while (snake.some(part => part.x === food.x && part.y === food.y));
+        }
+
+        function changeSpeed(direction) {
+            if (!gameActive) return;
+            if (direction === 1) speedMultiplier *= 2;
+            else {
+                speedMultiplier /= 2;
+                if (speedMultiplier < 0.5) speedMultiplier = 0.5;
+            }
+            speedTooltip.innerText = `Velocità: ${speedMultiplier.toFixed(1)}x`;
+            currentDelay = baseDelay / speedMultiplier;
+        }
+
+        // --- ALGORITMI POTENZIATI ---
+
+        // Conta celle raggiungibili (con o senza corpo virtuale)
+        function countReachableCells(headX, headY, virtualSnake = null, includeTailAsFree = false) {
+            let count = 0;
+            let queue = [{ x: headX, y: headY }];
+            let visited = new Set();
+            visited.add(`${headX},${headY}`);
+            
+            const snakeToUse = virtualSnake || snake;
+
+            while (queue.length > 0) {
+                let curr = queue.shift();
+                count++;
+
+                const neighbors = [
+                    { x: curr.x + 1, y: curr.y },
+                    { x: curr.x - 1, y: curr.y },
+                    { x: curr.x, y: curr.y + 1 },
+                    { x: curr.x, y: curr.y - 1 }
+                ];
+
+                for (let n of neighbors) {
+                    const isWall = n.x < 0 || n.x >= gridSize || n.y < 0 || n.y >= gridSize;
+                    let isOnSnake = snakeToUse.some(part => part.x === n.x && part.y === n.y);
+                    // Se includiamo la coda come libera, escludiamo solo il corpo tranne la coda
+                    if (includeTailAsFree && virtualSnake) {
+                        const tail = virtualSnake[virtualSnake.length - 1];
+                        if (n.x === tail.x && n.y === tail.y) isOnSnake = false;
+                    }
+                    if (!isWall && !isOnSnake && !visited.has(`${n.x},${n.y}`)) {
+                        visited.add(`${n.x},${n.y}`);
+                        queue.push(n);
+                    }
+                }
+            }
+            return count;
+        }
+
+        // Verifica se dopo la mossa tutte le celle libere rimangono connesse (importante per prevenire intrappolamento)
+        function maintainsGlobalConnectivity(nextHead) {
+            let virtualSnake = snake.map(part => ({ x: part.x, y: part.y }));
+            virtualSnake.unshift({ x: nextHead.x, y: nextHead.y });
+            const eatingFood = nextHead.x === food.x && nextHead.y === food.y;
+            if (!eatingFood) virtualSnake.pop();
+
+            // Calcola celle libere totali
+            let freeCells = 0;
+            for (let i = 0; i < gridSize; i++) {
+                for (let j = 0; j < gridSize; j++) {
+                    if (!virtualSnake.some(part => part.x === i && part.y === j)) freeCells++;
+                }
+            }
+            if (freeCells === 0) return true; // vittoria
+
+            const reachable = countReachableCells(nextHead.x, nextHead.y, virtualSnake);
+            // Se più del 95% delle celle libere è raggiungibile, ok
+            return reachable >= freeCells * 0.95;
+        }
+
+        // Percorso verso la coda (strategia di inseguimento hamiltoniano)
+        function getTailFollowMove() {
+            const head = snake[0];
+            const tail = snake[snake.length - 1];
+            // BFS per trovare il percorso più breve verso la coda (trattando la coda come libera)
+            let queue = [[{ x: head.x, y: head.y }]];
+            let visited = new Set();
+            visited.add(`${head.x},${head.y}`);
+
+            while (queue.length > 0) {
+                const path = queue.shift();
+                const current = path[path.length - 1];
+
+                if (current.x === tail.x && current.y === tail.y && path.length > 1) {
+                    const firstStep = path[1];
+                    return { dx: firstStep.x - head.x, dy: firstStep.y - head.y };
+                }
+
+                const neighbors = [
+                    { x: current.x + 1, y: current.y },
+                    { x: current.x - 1, y: current.y },
+                    { x: current.x, y: current.y + 1 },
+                    { x: current.x, y: current.y - 1 }
+                ];
+
+                for (let n of neighbors) {
+                    const isWall = n.x < 0 || n.x >= gridSize || n.y < 0 || n.y >= gridSize;
+                    const isOnSnake = snake.some(part => part.x === n.x && part.y === n.y);
+                    // La coda è considerata libera (si muoverà)
+                    const isTail = (n.x === tail.x && n.y === tail.y);
+                    if (!isWall && (!isOnSnake || isTail) && !visited.has(`${n.x},${n.y}`)) {
+                        visited.add(`${n.x},${n.y}`);
+                        queue.push([...path, n]);
+                    }
+                }
+            }
+            return null; // fallback
+        }
+
+        function getBotMove() {
+            const head = snake[0];
+            
+            // Rilevamento loop
+            recordState();
+
+            // Se troppe emergenze consecutive, passa a inseguimento coda (Hamiltonian)
+            if (botStats.consecutiveEmergency > 100) {
+                const tailMove = getTailFollowMove();
+                if (tailMove) {
+                    if (botStats.lastStrategyChange !== 'tail') {
+                        logImportant('TAIL_FOLLOW', `Inseguimento coda attivato (emergenze: ${botStats.consecutiveEmergency})`);
+                        botStats.lastStrategyChange = 'tail';
+                    }
+                    nextDx = tailMove.dx;
+                    nextDy = tailMove.dy;
+                    botStats.tailFollowMoves++;
+                    return;
+                }
+            }
+
+            // --- Tentativo di percorso verso il cibo con valutazione avanzata ---
+            const queue = [[{ x: head.x, y: head.y }]];
+            const visited = new Set();
+            visited.add(`${head.x},${head.y}`);
+
+            let pathFound = false;
+            let bestPath = null;
+
+            // BFS per il cibo
+            while (queue.length > 0) {
+                const path = queue.shift();
+                const current = path[path.length - 1];
+
+                if (current.x === food.x && current.y === food.y) {
+                    pathFound = true;
+                    bestPath = path;
+                    break;
+                }
+
+                const neighbors = [
+                    { x: current.x + 1, y: current.y },
+                    { x: current.x - 1, y: current.y },
+                    { x: current.x, y: current.y + 1 },
+                    { x: current.x, y: current.y - 1 }
+                ];
+
+                for (let n of neighbors) {
+                    const isWall = n.x < 0 || n.x >= gridSize || n.y < 0 || n.y >= gridSize;
+                    const isOnSnake = snake.some(part => part.x === n.x && part.y === n.y);
+                    if (!isWall && !isOnSnake && !visited.has(`${n.x},${n.y}`)) {
+                        visited.add(`${n.x},${n.y}`);
+                        queue.push([...path, n]);
+                    }
+                }
+            }
+
+            // Soglia dinamica: spazio minimo richiesto = lunghezza + 10 (meno stringente di prima)
+            const requiredSpace = snake.length + 10;
+            
+            if (pathFound && bestPath && bestPath.length > 1) {
+                const firstStep = bestPath[1];
+                // Simula la mossa e controlla la connettività globale
+                let reachable = countReachableCells(firstStep.x, firstStep.y);
+                let globalOk = maintainsGlobalConnectivity(firstStep);
+                
+                if (reachable >= requiredSpace && globalOk) {
+                    if (botStats.lastStrategyChange !== 'food') {
+                        logImportant('STRATEGY_CHANGE', `Verso il cibo (spazio: ${reachable}/${requiredSpace}, connettività ok)`);
+                        botStats.lastStrategyChange = 'food';
+                    }
+                    nextDx = firstStep.x - head.x;
+                    nextDy = firstStep.y - head.y;
+                    botStats.safeMovesToFood++;
+                    botStats.consecutiveEmergency = 0; // reset emergenze
+                    return;
+                } else {
+                    logImportant('FOOD_PATH', `Percorso cibo trovato ma rischioso (spazio: ${reachable}/${requiredSpace}, globale: ${globalOk})`);
+                }
+            }
+
+            // --- EMERGENZA: scegli la mossa più sicura con controlli avanzati ---
+            logImportant('EMERGENCY', `Nessun percorso sicuro verso cibo!`);
+            botStats.consecutiveEmergency++;
+            botStats.emergencyMoves++;
+            
+            const neighbors = [
+                { x: head.x + 1, y: head.y, dx: 1, dy: 0 },
+                { x: head.x - 1, y: head.y, dx: -1, dy: 0 },
+                { x: head.x, y: head.y + 1, dx: 0, dy: 1 },
+                { x: head.x, y: head.y - 1, dx: 0, dy: -1 }
+            ];
+
+            let bestMove = null;
+            let maxScore = -Infinity;
+
+            // Penalità dinamica per i bordi: se il serpente è lungo, i bordi diventano utili
+            const borderPenalty = (snake.length > totalCells * 0.6) ? 0 : 100;
+            const secondBorderPenalty = (snake.length > totalCells * 0.6) ? 0 : 30;
+
+            for (let n of neighbors) {
+                const isWall = n.x < 0 || n.x >= gridSize || n.y < 0 || n.y >= gridSize;
+                const isOnSnake = snake.some(part => part.x === n.x && part.y === n.y);
+                const isUTurn = (n.dx === -dx && n.dy === -dy);
+
+                if (!isWall && !isOnSnake && !isUTurn) {
+                    let reachable = countReachableCells(n.x, n.y);
+                    let penalty = 0;
+                    
+                    // Penalità bordi dinamica
+                    if (n.x === 0 || n.x === gridSize - 1 || n.y === 0 || n.y === gridSize - 1) {
+                        penalty = borderPenalty;
+                    } else if (n.x === 1 || n.x === gridSize - 2 || n.y === 1 || n.y === gridSize - 2) {
+                        penalty = secondBorderPenalty;
+                    }
+
+                    // Verifica connettività globale dopo la mossa
+                    const globalOk = maintainsGlobalConnectivity({ x: n.x, y: n.y });
+                    if (!globalOk) {
+                        penalty += 500;
+                        logImportant('TRAP', `Mossa (${n.x},${n.y}) evitata - frammentazione griglia`);
+                        botStats.trappedMoves++;
+                    }
+
+                    // Bonus per avvicinarsi al cibo (anche in emergenza, se possibile)
+                    const distToFood = Math.abs(n.x - food.x) + Math.abs(n.y - food.y);
+                    const foodBonus = (bestPath ? 100 / (distToFood + 1) : 0);
+
+                    let score = reachable - penalty + foodBonus;
+
+                    if (score > maxScore) {
+                        maxScore = score;
+                        bestMove = { dx: n.dx, dy: n.dy };
+                    }
+                }
+            }
+
+            if (bestMove) {
+                if (botStats.lastStrategyChange !== 'emergency') {
+                    logImportant('STRATEGY_CHANGE', `Modalità sopravvivenza (spazio max: ${maxScore})`);
+                    botStats.lastStrategyChange = 'emergency';
+                }
+                nextDx = bestMove.dx;
+                nextDy = bestMove.dy;
+            } else {
+                // Ultima spiaggia: se non ci sono mosse valide, prova a seguire la coda
+                const tailMove = getTailFollowMove();
+                if (tailMove) {
+                    nextDx = tailMove.dx;
+                    nextDy = tailMove.dy;
+                    logImportant('EMERGENCY', `Nessuna mossa sicura - inseguimento coda di emergenza`);
+                } else {
+                    // Game over imminente
+                    gameActive = false;
+                    gameOver("Nessuna mossa disponibile");
+                }
+            }
+        }
+
+        // --- GESTIONE EVENTI ---
+        window.addEventListener("keydown", function (e) {
+            if (e.key === "Escape") {
+                if (!gameActive) {
+                    initGame();
+                    main();
+                }
+                return;
+            }
+            if (e.key === "b" || e.key === "B") {
+                botEnabled = !botEnabled;
+                botStatus.innerText = botEnabled ? "Bot: ATTIVO (versione potenziata)" : "Bot: DISATTIVATO (Premi 'B' per attivare)";
+                botStatus.style.color = botEnabled ? "#4CAF50" : "#ffeb3b";
+                logImportant('BOT_TOGGLE', botEnabled ? 'Attivato' : 'Disattivato');
+                return;
+            }
+            if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key)) e.preventDefault();
+            if (botEnabled) return;
+
+            if (e.code === "ArrowLeft" && dx !== 1) { nextDx = -1; nextDy = 0; }
+            if (e.code === "ArrowUp" && dy !== 1) { nextDx = 0; nextDy = -1; }
+            if (e.code === "ArrowRight" && dx !== -1) { nextDx = 1; nextDy = 0; }
+            if (e.code === "ArrowDown" && dy !== -1) { nextDx = 0; nextDy = 1; }
+        });
+
+        function main() {
+            if (gameActive) {
+                if (botEnabled) getBotMove();
+                setTimeout(function onTick() {
+                    clearCanvas();
+                    drawFood();
+                    advanceSnake();
+                    drawSnake();
+                    main();
+                }, currentDelay);
+            }
+        }
+
+        function clearCanvas() {
+            ctx.fillStyle = "black";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+        }
+
+        function drawSnake() {
+            snake.forEach((part, index) => {
+                ctx.fillStyle = (index === 0) ? "#4CAF50" : "#2E7D32";
+                ctx.strokeStyle = "#000";
+                ctx.fillRect(part.x * cellSize, part.y * cellSize, cellSize, cellSize);
+                ctx.strokeRect(part.x * cellSize, part.y * cellSize, cellSize, cellSize);
+            });
+        }
+
+        function drawFood() {
+            ctx.fillStyle = "red";
+            ctx.fillRect(food.x * cellSize, food.y * cellSize, cellSize, cellSize);
+        }
+
+        function checkCollision() {
+            const head = snake[0];
+            if (head.x < 0 || head.x >= gridSize || head.y < 0 || head.y >= gridSize) {
+                gameOver("Collisione con il bordo");
+                return true;
+            }
+            for (let i = 1; i < snake.length; i++) {
+                if (snake[i].x === head.x && snake[i].y === head.y) {
+                    gameOver("Collisione con il proprio corpo");
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        function advanceSnake() {
+            dx = nextDx;
+            dy = nextDy;
+            
+            recordMove();
+
+            const head = { x: snake[0].x + dx, y: snake[0].y + dy };
+            snake.unshift(head);
+
+            const ateFood = (head.x === food.x && head.y === food.y);
+            if (ateFood) {
+                score += 10;
+                scoreElement.innerHTML = "Punteggio: " + score;
+                createFood();
+                // Reset contatore emergenze quando mangia (buon segno)
+                botStats.consecutiveEmergency = Math.max(0, botStats.consecutiveEmergency - 10);
+            } else {
+                snake.pop();
+            }
+
+            checkCollision();
+            updateDebugStats();
+        }
+
+        function analyzeDeath(reason) {
+            console.log("\n" + "=".repeat(60));
+            console.log("💀 ANALISI MORTE SERPENTE AI 💀");
+            console.log("=".repeat(60));
+            console.log(`📌 Motivo: ${reason}`);
+            console.log(`📏 Lunghezza: ${snake.length}`);
+            console.log(`🎯 Punteggio: ${score}`);
+            console.log(`📊 Statistiche Bot:`);
+            console.log(`   - Mosse di emergenza: ${botStats.emergencyMoves}`);
+            console.log(`   - Mosse sicure verso cibo: ${botStats.safeMovesToFood}`);
+            console.log(`   - Trappole evitate: ${botStats.trappedMoves}`);
+            console.log(`   - Mosse inseguimento coda: ${botStats.tailFollowMoves}`);
+            console.log(`   - Ultima strategia: ${botStats.lastStrategyChange || 'nessuna'}`);
+            
+            console.log(`\n📜 ULTIME 20 MOSSE (delle ${moveHistory.length} registrate):`);
+            console.log("-".repeat(60));
+            
+            const lastMoves = moveHistory.slice(-20);
+            lastMoves.forEach((move, idx) => {
+                const emergencyMark = move.isEmergency ? '⚠️' : '  ';
+                console.log(`${emergencyMark} [${move.frame}] Head:(${move.headPos.x},${move.headPos.y}) → Dir:(${move.direction.dx},${move.direction.dy}) | Food:(${move.foodPos.x},${move.foodPos.y}) | Len:${move.snakeLength}`);
+            });
+            
+            console.log("\n🔍 ANALISI PATTERN:");
+            const directions = lastMoves.map(m => `${m.direction.dx},${m.direction.dy}`);
+            const uniqueDirs = [...new Set(directions)];
+            console.log(`   - Direzioni usate: ${uniqueDirs.join(', ')}`);
+            
+            const emergencyCount = lastMoves.filter(m => m.isEmergency).length;
+            if (emergencyCount > 15) {
+                console.log(`   ⚠️ CRITICO: ${emergencyCount}/20 mosse erano di emergenza - Bot in sofferenza!`);
+            }
+            
+            const headPositions = lastMoves.map(m => `(${m.headPos.x},${m.headPos.y})`);
+            console.log(`   - Posizioni testa: ${headPositions.join(' → ')}`);
+            
+            console.log("\n" + "=".repeat(60));
+        }
+
+        function gameOver(reason) {
+            if (!gameActive) return;
+            
+            gameActive = false;
+            deathReasonTxt.innerText = reason;
+            
+            analyzeDeath(reason);
+            
+            deathAnalysis.innerHTML = `
+                <div style="text-align: left; font-size: 12px; margin-top: 10px;">
+                    <strong>📊 Statistiche:</strong><br>
+                    Lunghezza: ${snake.length}<br>
+                    Punteggio: ${score}<br>
+                    Mosse emergenza: ${botStats.emergencyMoves}<br>
+                    Inseguimento coda: ${botStats.tailFollowMoves}<br>
+                    Trappole evitate: ${botStats.trappedMoves}<br>
+                    Ultime 20 mosse: ${moveHistory.slice(-20).filter(m => m.isEmergency).length} erano di emergenza
+                </div>
+            `;
+            
+            gameOverScreen.style.display = "block";
+            logImportant('DEATH', `${reason} | Lunghezza: ${snake.length} | Punteggio: ${score} | Emergency: ${botStats.emergencyMoves}`);
+        }
+
+        // Avvia il gioco
+        initGame();
+        main();
+    </script>
+</body>
+
+</html>
