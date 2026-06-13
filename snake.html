@@ -129,6 +129,7 @@
         <button class="btn-minus" onclick="changeSpeed(-1)">-</button>
         <div id="speed-tooltip">Velocità: 1x</div>
         <button class="btn-plus" onclick="changeSpeed(1)">+</button>
+        <button onclick="appendToLogFile()" style="font-size:14px;padding:5px 12px;background:#333;color:white;border:1px solid #666;">💾 Salva Log</button>
     </div>
 
     <div id="game-container">
@@ -138,14 +139,15 @@
             <p id="deathReason">Motivo sconosciuto</p>
             <div id="deathAnalysis"></div>
             <p style="margin-top: 15px;">Premi ESC per ricominciare</p>
+            <p style="font-size:11px;color:#888;">Premi L o clicca 💾 Salva Log per scaricare il file di log</p>
         </div>
     </div>
 
     <div id="score">Punteggio: 0</div>
-    <div id="bot-status">Bot: DISATTIVATO (Premi 'B' per attivare)</div>
+    <div id="bot-status" style="color: #4CAF50;">Bot: ATTIVO (Premi 'B' per disattivare)</div>
     <div id="debug-stats"></div>
     <div class="instructions">
-        Frecce per muovere | ESC per riavviare | B per attivare/disattivare Bot
+        Frecce per muovere | ESC per riavviare | B per attivare/disattivare Bot | L o 💾 per salvare il log
     </div>
 
     <script>
@@ -167,7 +169,7 @@
         canvas.height = gridSize * cellSize;
 
         let score, snake, food, dx, dy, nextDx, nextDy, gameActive;
-        let botEnabled = false;
+        let botEnabled = true;
         
         // STORICO MOSSE (ultime 100)
         let moveHistory = [];
@@ -187,41 +189,76 @@
         let currentDelay = 60;
         
         let frameCount = 0;
+        let lastMealFrame = 0;
 
         // Dizionario per rilevare loop (stato -> conteggio)
         let stateHistory = new Map();
 
-        // Log ottimizzato
+        // Buffer di log per salvataggio su file
+        let logBuffer = [];
+
+        // Watchdog e throttling
+        let lastTickTime = performance.now();
+        let lastFoodPathLog = 0;
+        let lastEmergencyLog = 0;
+        let lastStatusLog = 0;
+        let oscillationCount = 0;
+        let oscillationWindowStart = 0;
+        let strategyLogSilenced = false;
+
+        function appendToLogFile() {
+            try {
+                const content = logBuffer.join('\n');
+                const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = 'snake-log.txt';
+                a.style.display = 'none';
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+            } catch (e) {
+                console.error('Errore download log:', e);
+                if (e.stack) console.error(e.stack);
+            }
+        }
+
         function logImportant(event, data = null) {
             const timestamp = new Date().toLocaleTimeString();
             const prefix = `[${timestamp}]`;
+            let line;
             
             switch(event) {
                 case 'STRATEGY_CHANGE':
-                    console.log(`${prefix} 🎯 ${data}`);
+                    line = `${prefix} 🎯 ${data}`;
                     break;
                 case 'EMERGENCY':
-                    console.log(`${prefix} ⚠️ EMERGENZA: ${data}`);
+                    line = `${prefix} ⚠️ EMERGENZA: ${data}`;
                     break;
                 case 'TRAP':
-                    console.log(`${prefix} 🔒 TRAPPOLA EVITATA: ${data}`);
-                    break;
+                    return;
                 case 'FOOD_PATH':
-                    console.log(`${prefix} 🍎 ${data}`);
+                    line = `${prefix} 🍎 ${data}`;
                     break;
                 case 'TAIL_FOLLOW':
-                    console.log(`${prefix} 🐍 Modalità inseguimento coda attivata`);
+                    line = `${prefix} 🐍 Modalità inseguimento coda attivata`;
                     break;
                 case 'STATS':
-                    console.log(`${prefix} 📊 ${data}`);
+                    line = `${prefix} 📊 ${data}`;
                     break;
                 case 'DEATH':
-                    console.log(`${prefix} 💀 ${data}`);
+                    line = `${prefix} 💀 ${data}`;
                     break;
                 default:
-                    if(data) console.log(`${prefix} ${event}: ${data}`);
-                    else console.log(`${prefix} ${event}`);
+                    if(data) line = `${prefix} ${event}: ${data}`;
+                    else line = `${prefix} ${event}`;
             }
+            
+            console.log(line);
+            if (event === 'FOOD_PATH') return;
+            if (event !== 'TRAP') logBuffer.push(line);
         }
 
         function updateDebugStats() {
@@ -256,8 +293,13 @@
             const count = (stateHistory.get(stateKey) || 0) + 1;
             stateHistory.set(stateKey, count);
             if (count > 20) {
-                logImportant('EMERGENCY', `Loop rilevato! Forzo cambio strategia.`);
-                botStats.consecutiveEmergency = 200; // forza tail chase
+                if (botStats.lastStrategyChange === 'tail') {
+                    logImportant('EMERGENCY', `Loop persistente in tail chase! Reset per provare ricerca cibo.`);
+                    botStats.consecutiveEmergency = 0;
+                } else {
+                    logImportant('EMERGENCY', `Loop rilevato! Forzo tail chase.`);
+                    botStats.consecutiveEmergency = 200;
+                }
                 stateHistory.clear();
             }
             // Mantieni solo ultimi 500 stati
@@ -279,7 +321,11 @@
             dx = 1; dy = 0;
             nextDx = 1; nextDy = 0;
             gameActive = true;
+            speedMultiplier = 1;
+            currentDelay = baseDelay / speedMultiplier;
+            speedTooltip.innerText = 'Velocità: 1x';
             frameCount = 0;
+            lastMealFrame = 0;
             moveHistory = [];
             botStats = {
                 emergencyMoves: 0,
@@ -290,6 +336,14 @@
                 tailFollowMoves: 0
             };
             stateHistory.clear();
+            logBuffer = [];
+            lastTickTime = performance.now();
+            lastFoodPathLog = 0;
+            lastEmergencyLog = 0;
+            lastStatusLog = 0;
+            oscillationCount = 0;
+            oscillationWindowStart = 0;
+            strategyLogSilenced = false;
             gameOverScreen.style.display = "none";
             createFood();
             updateDebugStats();
@@ -433,17 +487,24 @@
             // Rilevamento loop
             recordState();
 
+            // Tracciamento oscillazione strategie
+            const prevStrategy = botStats.lastStrategyChange;
+
+            // Tracciamento oscillazione strategie
+            const prevStrategy = botStats.lastStrategyChange;
+
             // Se troppe emergenze consecutive, passa a inseguimento coda (Hamiltonian)
             if (botStats.consecutiveEmergency > 100) {
                 const tailMove = getTailFollowMove();
                 if (tailMove) {
                     if (botStats.lastStrategyChange !== 'tail') {
-                        logImportant('TAIL_FOLLOW', `Inseguimento coda attivato (emergenze: ${botStats.consecutiveEmergency})`);
+                        if (!strategyLogSilenced) logImportant('TAIL_FOLLOW', `Inseguimento coda attivato (emergenze: ${botStats.consecutiveEmergency})`);
                         botStats.lastStrategyChange = 'tail';
                     }
                     nextDx = tailMove.dx;
                     nextDy = tailMove.dy;
                     botStats.tailFollowMoves++;
+                    botStats.consecutiveEmergency -= 2;
                     return;
                 }
             }
@@ -495,7 +556,7 @@
                 
                 if (reachable >= requiredSpace && globalOk) {
                     if (botStats.lastStrategyChange !== 'food') {
-                        logImportant('STRATEGY_CHANGE', `Verso il cibo (spazio: ${reachable}/${requiredSpace}, connettività ok)`);
+                        if (!strategyLogSilenced) logImportant('STRATEGY_CHANGE', `Verso il cibo (spazio: ${reachable}/${requiredSpace}, connettività ok)`);
                         botStats.lastStrategyChange = 'food';
                     }
                     nextDx = firstStep.x - head.x;
@@ -509,7 +570,6 @@
             }
 
             // --- EMERGENZA: scegli la mossa più sicura con controlli avanzati ---
-            logImportant('EMERGENCY', `Nessun percorso sicuro verso cibo!`);
             botStats.consecutiveEmergency++;
             botStats.emergencyMoves++;
             
@@ -566,7 +626,7 @@
 
             if (bestMove) {
                 if (botStats.lastStrategyChange !== 'emergency') {
-                    logImportant('STRATEGY_CHANGE', `Modalità sopravvivenza (spazio max: ${maxScore})`);
+                    if (!strategyLogSilenced) logImportant('STRATEGY_CHANGE', `Modalità sopravvivenza (spazio max: ${maxScore})`);
                     botStats.lastStrategyChange = 'emergency';
                 }
                 nextDx = bestMove.dx;
@@ -577,12 +637,32 @@
                 if (tailMove) {
                     nextDx = tailMove.dx;
                     nextDy = tailMove.dy;
-                    logImportant('EMERGENCY', `Nessuna mossa sicura - inseguimento coda di emergenza`);
+                    if (frameCount - lastEmergencyLog > 50) {
+                        lastEmergencyLog = frameCount;
+                        logImportant('EMERGENCY', `Nessuna mossa sicura - inseguimento coda di emergenza`);
+                    }
                 } else {
                     // Game over imminente
                     gameActive = false;
                     gameOver("Nessuna mossa disponibile");
                 }
+            }
+
+            // Rilevamento oscillazione strategie
+            if (prevStrategy && prevStrategy !== botStats.lastStrategyChange) {
+                if (frameCount - oscillationWindowStart > 10) {
+                    oscillationCount = 0;
+                    oscillationWindowStart = frameCount;
+                }
+                oscillationCount++;
+                if (oscillationCount >= 3) {
+                    strategyLogSilenced = true;
+                }
+            }
+            if (strategyLogSilenced && frameCount - oscillationWindowStart > 50) {
+                strategyLogSilenced = false;
+                oscillationCount = 0;
+                oscillationWindowStart = frameCount;
             }
         }
 
@@ -602,6 +682,11 @@
                 logImportant('BOT_TOGGLE', botEnabled ? 'Attivato' : 'Disattivato');
                 return;
             }
+            if (e.key === "l" || e.key === "L") {
+                logImportant('SAVE_LOG', 'Salvataggio manuale file di log');
+                appendToLogFile();
+                return;
+            }
             if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key)) e.preventDefault();
             if (botEnabled) return;
 
@@ -614,11 +699,44 @@
         function main() {
             if (gameActive) {
                 if (botEnabled) getBotMove();
+                if (!gameActive) return;
                 setTimeout(function onTick() {
-                    clearCanvas();
-                    drawFood();
-                    advanceSnake();
-                    drawSnake();
+                    try {
+                        const tickStart = performance.now();
+
+                        // Watchdog: controlla se il loop si è bloccato
+                        const now = performance.now();
+                        if (now - lastTickTime > 5000 && lastTickTime > 0) {
+                            console.error(`WATCHDOG: ${Math.round(now - lastTickTime)}ms senza tick!`);
+                            console.trace();
+                        }
+                        lastTickTime = now;
+
+                        clearCanvas();
+                        drawFood();
+                        advanceSnake();
+                        drawSnake();
+
+                        const tickDuration = performance.now() - tickStart;
+                        if (tickDuration > 100) {
+                            console.warn(`⚠️ Frame lento: ${Math.round(tickDuration)}ms (delay: ${currentDelay}ms)`);
+                        }
+
+                        // Log periodico di riepilogo ogni 200 frame senza cibo
+                        if (botEnabled && gameActive) {
+                            const framesHungry = frameCount - lastMealFrame;
+                            if (framesHungry > 0 && framesHungry % 200 === 0 && framesHungry <= 1000) {
+                                logImportant('STATUS', `Frame ${frameCount}, fame da ${framesHungry} mosse, emergenze: ${botStats.emergencyMoves}, code: ${botStats.tailFollowMoves}, oscillazioni: ${oscillationCount}`);
+                            }
+                            if (framesHungry > 1000) {
+                                gameOver("Troppo tempo senza mangiare");
+                            }
+                        }
+                    } catch(e) {
+                        console.error('Errore nel loop:', e);
+                        if (e.stack) console.error(e.stack);
+                        gameActive = false;
+                    }
                     main();
                 }, currentDelay);
             }
@@ -672,7 +790,7 @@
                 score += 10;
                 scoreElement.innerHTML = "Punteggio: " + score;
                 createFood();
-                // Reset contatore emergenze quando mangia (buon segno)
+                lastMealFrame = frameCount;
                 botStats.consecutiveEmergency = Math.max(0, botStats.consecutiveEmergency - 10);
             } else {
                 snake.pop();
@@ -729,6 +847,7 @@
             
             analyzeDeath(reason);
             
+            const framesHungry = frameCount - lastMealFrame;
             deathAnalysis.innerHTML = `
                 <div style="text-align: left; font-size: 12px; margin-top: 10px;">
                     <strong>📊 Statistiche:</strong><br>
@@ -737,12 +856,16 @@
                     Mosse emergenza: ${botStats.emergencyMoves}<br>
                     Inseguimento coda: ${botStats.tailFollowMoves}<br>
                     Trappole evitate: ${botStats.trappedMoves}<br>
+                    Frame senza mangiare: ${framesHungry}<br>
+                    Oscillazioni strategia: ${oscillationCount}<br>
                     Ultime 20 mosse: ${moveHistory.slice(-20).filter(m => m.isEmergency).length} erano di emergenza
                 </div>
             `;
             
             gameOverScreen.style.display = "block";
-            logImportant('DEATH', `${reason} | Lunghezza: ${snake.length} | Punteggio: ${score} | Emergency: ${botStats.emergencyMoves}`);
+            logImportant('DEATH', `${reason} | Lunghezza: ${snake.length} | Punteggio: ${score} | Emergency: ${botStats.emergencyMoves} | Fame: ${framesHungry} frame | Oscillazioni: ${oscillationCount}`);
+            appendToLogFile();
+            deathAnalysis.innerHTML += `<details style="margin-top:8px;font-size:10px;text-align:left;"><summary>📄 Log completo</summary><pre style="max-height:200px;overflow:auto;white-space:pre-wrap;">${logBuffer.join('\n')}</pre></details>`;
         }
 
         // Avvia il gioco
