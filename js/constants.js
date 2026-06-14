@@ -1,0 +1,16 @@
+export const GRID_SIZE = 30;
+export const CELL_SIZE = 20;
+export const TOTAL_CELLS = GRID_SIZE * GRID_SIZE;
+export const BASE_DELAY = 60;
+export const TAIL_CHASE_THRESHOLD = 100;
+export const CONNECTIVITY_THRESHOLD_NORMAL = 0.95;
+export const CONNECTIVITY_THRESHOLD_HUNGRY = 0.85;
+export const CONNECTIVITY_THRESHOLD_CRITICAL = 0.80;
+export const CONNECTIVITY_PENALTY = 500;
+export const BORDER_PENALTY = 100;
+export const SECOND_BORDER_PENALTY = 30;
+export const STARVATION_LIMIT = 1000;
+export const LOG_BUFFER_LIMIT = 5000;
+export const OSCILLATION_WINDOW_FRAMES = 10;
+export const OSCILLATION_SILENCE_FRAMES = 50;
+export const OSCILLATION_THRESHOLD = 3;
